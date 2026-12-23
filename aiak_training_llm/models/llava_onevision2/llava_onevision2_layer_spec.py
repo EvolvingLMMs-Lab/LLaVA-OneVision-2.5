@@ -81,20 +81,27 @@ def apply_rotary_pos_emb_vision(t, freqs, config, cu_seqlens=None, rotary_interl
     Returns:
         torch.Tensor: Tensor with rotary position embedding applied.
     """
+    interleave_freqs = bool(getattr(config, "vision_rope_interleave_freqs", False))
     if opt_switches.flag("FUSED_VISION_ROPE"):
         from aiak_training_llm.models.llava_onevision2 import fused_vision_rope
 
         if fused_vision_rope.supported(t, freqs, cu_seqlens):
-            return fused_vision_rope.fused_apply_rotary_pos_emb_vision(t, freqs)
-    key = (freqs.data_ptr(), tuple(freqs.shape), cu_seqlens is not None, t.dtype)
+            return fused_vision_rope.fused_apply_rotary_pos_emb_vision(
+                t, freqs, interleave_freqs=interleave_freqs
+            )
+    key = (freqs.data_ptr(), tuple(freqs.shape), cu_seqlens is not None, t.dtype, interleave_freqs)
     cs = _ROPE_CACHE.get(key)
     if cs is None:
         f = freqs.squeeze(1) if cu_seqlens is not None else freqs
-        rep = (1, 1, 2) if cu_seqlens is not None else (1, 1, 1, 2)
         # bf16 cache (1b9d69b version, parity 3.1e-2 vs uncached fp32 path).
         # Saved: t.float()/t.to(orig_dtype) round-trip per call.
-        cos_ = f.cos().to(t.dtype).repeat(*rep)
-        sin_ = f.sin().to(t.dtype).repeat(*rep)
+        if interleave_freqs:
+            cos_ = f.cos().to(t.dtype).repeat_interleave(2, dim=-1)
+            sin_ = f.sin().to(t.dtype).repeat_interleave(2, dim=-1)
+        else:
+            rep = (1, 1, 2) if cu_seqlens is not None else (1, 1, 1, 2)
+            cos_ = f.cos().to(t.dtype).repeat(*rep)
+            sin_ = f.sin().to(t.dtype).repeat(*rep)
         _ROPE_CACHE.clear()
         _ROPE_CACHE[key] = (cos_, sin_)
         cs = (cos_, sin_)

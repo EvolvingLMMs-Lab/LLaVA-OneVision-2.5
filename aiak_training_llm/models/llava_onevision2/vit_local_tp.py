@@ -476,12 +476,17 @@ class LocalTPVisionSelfAttention(SelfAttention):
                 from .fused_vit_qkv_rope import fused_vit_qkv_rope
 
                 mixed_qkv, _ = self.linear_qkv(hidden_states)
-                key_c = (freqs.data_ptr(), tuple(freqs.shape), True, mixed_qkv.dtype)
+                interleave_freqs = bool(getattr(self.config, "vision_rope_interleave_freqs", False))
+                key_c = (freqs.data_ptr(), tuple(freqs.shape), True, mixed_qkv.dtype, interleave_freqs)
                 cs = _ROPE_CACHE.get(key_c)
                 if cs is None:
                     f = freqs.squeeze(1)
-                    cos_ = f.cos().to(mixed_qkv.dtype).repeat(1, 1, 2)
-                    sin_ = f.sin().to(mixed_qkv.dtype).repeat(1, 1, 2)
+                    if interleave_freqs:
+                        cos_ = f.cos().to(mixed_qkv.dtype).repeat_interleave(2, dim=-1)
+                        sin_ = f.sin().to(mixed_qkv.dtype).repeat_interleave(2, dim=-1)
+                    else:
+                        cos_ = f.cos().to(mixed_qkv.dtype).repeat(1, 1, 2)
+                        sin_ = f.sin().to(mixed_qkv.dtype).repeat(1, 1, 2)
                     _ROPE_CACHE.clear()
                     _ROPE_CACHE[key_c] = (cos_, sin_)
                     cs = (cos_, sin_)

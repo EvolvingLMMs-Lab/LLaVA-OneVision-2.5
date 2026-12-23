@@ -21,7 +21,7 @@ import triton.language as tl
 
 @triton.jit
 def _rope_fwd_kernel(x_ptr, c_ptr, s_ptr, o_ptr, n_rows, H, sxt, sxh, HALF: tl.constexpr, D: tl.constexpr,
-                     BLOCK_R: tl.constexpr):
+                     BLOCK_R: tl.constexpr, INTERLEAVE_FREQS: tl.constexpr = False):
     pid = tl.program_id(0)
     rows = pid * BLOCK_R + tl.arange(0, BLOCK_R)
     d = tl.arange(0, D)
@@ -32,7 +32,11 @@ def _rope_fwd_kernel(x_ptr, c_ptr, s_ptr, o_ptr, n_rows, H, sxt, sxh, HALF: tl.c
     xb = x_ptr + tok[:, None] * sxt + head[:, None] * sxh
     x = tl.load(xb + d[None, :], mask=m, other=0.0).to(tl.float32)
     xp = tl.load(xb + (d ^ 1)[None, :], mask=m, other=0.0).to(tl.float32)
-    cs = tok[:, None] * HALF + (d % HALF)[None, :]
+    if INTERLEAVE_FREQS:
+        fcol = d // 2
+    else:
+        fcol = d % HALF
+    cs = tok[:, None] * HALF + fcol[None, :]
     c = tl.load(c_ptr + cs, mask=m, other=0.0)
     s = tl.load(s_ptr + cs, mask=m, other=0.0)
     even = (d % 2 == 0)[None, :]
@@ -45,7 +49,7 @@ def _rope_fwd_kernel(x_ptr, c_ptr, s_ptr, o_ptr, n_rows, H, sxt, sxh, HALF: tl.c
 
 @triton.jit
 def _rope_bwd_kernel(g_ptr, c_ptr, s_ptr, o_ptr, n_rows, H, sgt, sgh, HALF: tl.constexpr, D: tl.constexpr,
-                     BLOCK_R: tl.constexpr):
+                     BLOCK_R: tl.constexpr, INTERLEAVE_FREQS: tl.constexpr = False):
     pid = tl.program_id(0)
     rows = pid * BLOCK_R + tl.arange(0, BLOCK_R)
     d = tl.arange(0, D)
@@ -56,8 +60,14 @@ def _rope_bwd_kernel(g_ptr, c_ptr, s_ptr, o_ptr, n_rows, H, sgt, sgh, HALF: tl.c
     gb = g_ptr + tok[:, None] * sgt + head[:, None] * sgh
     g = tl.load(gb + d[None, :], mask=m, other=0.0).to(tl.float32)
     gp = tl.load(gb + (d ^ 1)[None, :], mask=m, other=0.0).to(tl.float32)
-    cs = tok[:, None] * HALF + (d % HALF)[None, :]
-    csp = tok[:, None] * HALF + ((d ^ 1) % HALF)[None, :]
+    if INTERLEAVE_FREQS:
+        fcol = d // 2
+        pfcol = fcol
+    else:
+        fcol = d % HALF
+        pfcol = (d ^ 1) % HALF
+    cs = tok[:, None] * HALF + fcol[None, :]
+    csp = tok[:, None] * HALF + pfcol[None, :]
     c = tl.load(c_ptr + cs, mask=m, other=0.0)
     sp = tl.load(s_ptr + csp, mask=m, other=0.0)
     even = (d % 2 == 0)[None, :]
@@ -71,7 +81,7 @@ def _rope_bwd_kernel(g_ptr, c_ptr, s_ptr, o_ptr, n_rows, H, sgt, sgh, HALF: tl.c
 
 @triton.jit
 def _rope_fwd_kernel2(x_ptr, c_ptr, s_ptr, o_ptr, n_rows, H, sxt, sxh, HALF: tl.constexpr, D: tl.constexpr,
-                      BLOCK_R: tl.constexpr):
+                      BLOCK_R: tl.constexpr, INTERLEAVE_FREQS: tl.constexpr = False):
     """Same arithmetic as _rope_fwd_kernel; one coalesced load per row, even/odd lanes by tl.split / tl.join."""
     pid = tl.program_id(0)
     rows = pid * BLOCK_R + tl.arange(0, BLOCK_R)
@@ -80,7 +90,11 @@ def _rope_fwd_kernel2(x_ptr, c_ptr, s_ptr, o_ptr, n_rows, H, sxt, sxh, HALF: tl.
     tok = rows // H
     head = rows % H
     x = tl.load(x_ptr + tok[:, None] * sxt + head[:, None] * sxh + d[None, :], mask=m, other=0.0).to(tl.float32)
-    cs = tok[:, None] * HALF + (d % HALF)[None, :]
+    if INTERLEAVE_FREQS:
+        fcol = d // 2
+    else:
+        fcol = d % HALF
+    cs = tok[:, None] * HALF + fcol[None, :]
     c = tl.load(c_ptr + cs, mask=m, other=0.0)
     s = tl.load(s_ptr + cs, mask=m, other=0.0)
     xe, xo = tl.split(tl.reshape(x, [BLOCK_R, D // 2, 2]))
@@ -94,7 +108,7 @@ def _rope_fwd_kernel2(x_ptr, c_ptr, s_ptr, o_ptr, n_rows, H, sxt, sxh, HALF: tl.
 
 @triton.jit
 def _rope_bwd_kernel2(g_ptr, c_ptr, s_ptr, o_ptr, n_rows, H, sgt, sgh, HALF: tl.constexpr, D: tl.constexpr,
-                      BLOCK_R: tl.constexpr):
+                      BLOCK_R: tl.constexpr, INTERLEAVE_FREQS: tl.constexpr = False):
     """Same arithmetic as _rope_bwd_kernel; one coalesced load per row, even/odd lanes by tl.split / tl.join."""
     pid = tl.program_id(0)
     rows = pid * BLOCK_R + tl.arange(0, BLOCK_R)
@@ -103,7 +117,11 @@ def _rope_bwd_kernel2(g_ptr, c_ptr, s_ptr, o_ptr, n_rows, H, sgt, sgh, HALF: tl.
     tok = rows // H
     head = rows % H
     g = tl.load(g_ptr + tok[:, None] * sgt + head[:, None] * sgh + d[None, :], mask=m, other=0.0).to(tl.float32)
-    cs = tok[:, None] * HALF + (d % HALF)[None, :]
+    if INTERLEAVE_FREQS:
+        fcol = d // 2
+    else:
+        fcol = d % HALF
+    cs = tok[:, None] * HALF + fcol[None, :]
     c = tl.load(c_ptr + cs, mask=m, other=0.0)
     s = tl.load(s_ptr + cs, mask=m, other=0.0)
     ge, go = tl.split(tl.reshape(g, [BLOCK_R, D // 2, 2]))
@@ -136,21 +154,22 @@ def _cos_sin(freqs):
     return c, s
 
 
-def _launch(kernel, x, c, s, out):
+def _launch(kernel, x, c, s, out, interleave_freqs: bool = False):
     T, H, D = x.shape
     n_rows = T * H
     grid = (triton.cdiv(n_rows, _BLOCK_R),)
     kernel[grid](x, c, s, out, n_rows, H, x.stride(0), x.stride(1), HALF=D // 2, D=D, BLOCK_R=_BLOCK_R,
-                 num_warps=8, enable_fp_fusion=False)
+                 INTERLEAVE_FREQS=bool(interleave_freqs), num_warps=8, enable_fp_fusion=False)
     return out
 
 
 class _FusedVisionRope(torch.autograd.Function):
     @staticmethod
-    def forward(ctx, t, c, s):
+    def forward(ctx, t, c, s, interleave_freqs: bool = False):
         out = torch.empty(t.shape, dtype=torch.bfloat16, device=t.device)
-        _launch(_rope_fwd_kernel2, t, c, s, out)
+        _launch(_rope_fwd_kernel2, t, c, s, out, interleave_freqs=interleave_freqs)
         ctx.save_for_backward(c, s)
+        ctx.interleave_freqs = bool(interleave_freqs)
         return out
 
     @staticmethod
@@ -159,8 +178,8 @@ class _FusedVisionRope(torch.autograd.Function):
         if g.stride(2) != 1:
             g = g.contiguous()
         out = torch.empty(g.shape, dtype=torch.bfloat16, device=g.device)
-        _launch(_rope_bwd_kernel2, g, c, s, out)
-        return out, None, None
+        _launch(_rope_bwd_kernel2, g, c, s, out, interleave_freqs=ctx.interleave_freqs)
+        return out, None, None, None
 
 
 def supported(t, freqs, cu_seqlens):
@@ -181,6 +200,6 @@ def supported(t, freqs, cu_seqlens):
     )
 
 
-def fused_apply_rotary_pos_emb_vision(t, freqs):
+def fused_apply_rotary_pos_emb_vision(t, freqs, interleave_freqs: bool = False):
     c, s = _cos_sin(freqs)
-    return _FusedVisionRope.apply(t, c, s)
+    return _FusedVisionRope.apply(t, c, s, bool(interleave_freqs))

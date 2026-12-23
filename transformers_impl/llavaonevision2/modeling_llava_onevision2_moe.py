@@ -852,8 +852,10 @@ class LlavaOnevision2VisionPretrainedModel(LlavaOnevision2PreTrainedModel):
             patch_positions = patch_positions.squeeze(0)
         freqs_visible = self.video_rope.forward_from_positions(patch_positions)
 
-        # Concatenate D/2 + D/2 -> D for applying rope
-        freqs_visible = torch.cat([freqs_visible, freqs_visible], dim=-1)
+        if getattr(self.config, "rope_interleave_freqs", False):
+            freqs_visible = freqs_visible.repeat_interleave(2, dim=-1)
+        else:
+            freqs_visible = torch.cat([freqs_visible, freqs_visible], dim=-1)
         if freqs_visible.dim() == 2:
             freqs_visible = freqs_visible.unsqueeze(0)
 
@@ -972,7 +974,10 @@ class LlavaOnevision2VisionPretrainedModel(LlavaOnevision2PreTrainedModel):
                     offset += n_patches
                 freqs_visible = torch.cat(converted_chunks, dim=0)
 
-        freqs_visible = torch.cat([freqs_visible, freqs_visible], dim=-1)
+        if getattr(self.config, "rope_interleave_freqs", False):
+            freqs_visible = freqs_visible.repeat_interleave(2, dim=-1)
+        else:
+            freqs_visible = torch.cat([freqs_visible, freqs_visible], dim=-1)
         if freqs_visible.dim() == 2:
             freqs_visible = freqs_visible.unsqueeze(0)
         output["rotary_pos_emb"] = freqs_visible.clone()

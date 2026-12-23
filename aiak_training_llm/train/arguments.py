@@ -429,6 +429,10 @@ def _add_extra_multimodal_args(parser):
                             "0 disables splitting (full-video attention). "
                             "Default None keeps the VisionConfig default (4).")
 
+    group.add_argument("--vision-rope-interleave-freqs", action="store_true",
+                       help="Use orthogonal interleaved frequency expansion (repeat_interleave) "
+                            "for 3D Vision RoPE. Keep unset (False) for released checkpoints.")
+
     group.add_argument("--packing-pretrain-data", action='store_true',
                        help="Whether to pack multiple pretrain data into one.")
 

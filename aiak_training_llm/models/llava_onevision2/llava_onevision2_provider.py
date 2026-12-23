@@ -148,6 +148,8 @@ def llavaov_2_model_provider(
     # None = keep the VisionConfig default.
     if getattr(args, "vision_frame_windows_size", None) is not None:
         vision_config.frame_windows_size = args.vision_frame_windows_size
+    if getattr(args, "vision_rope_interleave_freqs", False):
+        vision_config.vision_rope_interleave_freqs = True
     for k, v in asdict(get_adapeter_config(model_family, args.model_name)).items():
         setattr(adapter_config, k, v)
     # The adapter returns full replicated image embeddings for masked_scatter;

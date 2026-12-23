@@ -49,6 +49,7 @@ class LlavaOnevision2VisionConfig(PreTrainedConfig):
     attention_dropout: float = 0.0
     initializer_range: float = 0.02
     rope_theta: float = 10000.0
+    rope_interleave_freqs: bool = False  # False: legacy concat [f, f] for released ckpts; True: orthogonal repeat_interleave(2)
     use_head: bool = False
     out_hidden_size: int = 1024
     spatial_merge_size: int = 3

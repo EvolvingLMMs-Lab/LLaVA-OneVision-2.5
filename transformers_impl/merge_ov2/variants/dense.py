@@ -89,6 +89,7 @@ class DenseVariant:
                 cfg.vision_config.num_hidden_layers = vit_cfg.num_hidden_layers
                 cfg.vision_config.num_attention_heads = vit_cfg.num_attention_heads
                 cfg.vision_config.intermediate_size = vit_cfg.intermediate_size
+                cfg.vision_config.rope_interleave_freqs = bool(getattr(vit_cfg, "rope_interleave_freqs", False))
             except ValueError:
                 with open(os.path.join(vit_path, "config.json"), "r", encoding="utf-8") as f:
                     vit_cfg = json.load(f)
@@ -98,6 +99,7 @@ class DenseVariant:
                 cfg.vision_config.num_hidden_layers = vit_cfg["num_hidden_layers"]
                 cfg.vision_config.num_attention_heads = vit_cfg["num_attention_heads"]
                 cfg.vision_config.intermediate_size = vit_cfg["intermediate_size"]
+                cfg.vision_config.rope_interleave_freqs = bool(vit_cfg.get("rope_interleave_freqs", False))
             if hasattr(processor.image_processor, "patch_size"):
                 processor.image_processor.patch_size = cfg.vision_config.patch_size
         cfg.vision_config.spatial_merge_size = spatial_merge_size
