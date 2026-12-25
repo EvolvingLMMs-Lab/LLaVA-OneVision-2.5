@@ -215,7 +215,11 @@ def test_vision_encoder_consistency_336px(hf_vision_model, mcore_model, hf_proce
         mcore_output = mcore_debug_outputs[layer_key]
 
         if layer_key == "rotary_pos_emb":
-            hf_tensor, mcore_tensor = align_rotary_debug_tensors(hf_output, mcore_output)
+            hf_tensor, mcore_tensor = align_rotary_debug_tensors(
+                hf_output,
+                mcore_output,
+                interleave_freqs=bool(getattr(hf_vision_model.config, "rope_interleave_freqs", False)),
+            )
         else:
             hf_tensor = hf_output.float().cpu().numpy()
             mcore_tensor = mcore_output.float().cpu().numpy()

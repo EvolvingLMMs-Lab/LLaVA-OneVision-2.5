@@ -72,7 +72,10 @@ def run(model, vit_path: str, qwen_processor_path: str, img_path: str, device: t
         merged_freqs = convert_rope_to_block_layout_by_positions(
             merged_freqs, patch_positions, spatial_merge_size=sms, grid_thw=grid_thw
         )
-        block_rope = torch.cat([merged_freqs, merged_freqs], dim=-1).unsqueeze(0)
+        if getattr(merged_visual.config, "rope_interleave_freqs", False):
+            block_rope = merged_freqs.repeat_interleave(2, dim=-1).unsqueeze(0)
+        else:
+            block_rope = torch.cat([merged_freqs, merged_freqs], dim=-1).unsqueeze(0)
         print(
             f"[vit_layerwise] block_rope shape={tuple(block_rope.shape)}  dtype={block_rope.dtype}",
             flush=True,

@@ -95,7 +95,7 @@ fi
 # ---- what was this checkpoint trained as? (read before any weights-only rewrite below) -------------
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 REPO_ROOT=$(cd "$SCRIPT_DIR/../../.." && pwd)   # tools shipped with this script, independent of AIAK_TRAINING_PATH
-read -r TRAIN_TOKENIZER TRAIN_STREAMING < <(python - "$(ls -d $LOAD_REL/mp_rank_00 $LOAD_REL/mp_rank_00_000 2>/dev/null | head -1)/model_optim_rng.pt" <<'PYEOF'
+read -r TRAIN_TOKENIZER TRAIN_STREAMING TRAIN_ROPE_INTERLEAVE < <(python - "$(ls -d $LOAD_REL/mp_rank_00 $LOAD_REL/mp_rank_00_000 2>/dev/null | head -1)/model_optim_rng.pt" <<'PYEOF'
 import json, os, sys, torch
 args = torch.load(sys.argv[1], map_location="cpu", weights_only=False).get("args")
 tok = getattr(args, "hf_tokenizer_path", None) or "-"
@@ -108,7 +108,8 @@ streaming = scope not in (None, "all") or bool(getattr(args, "state_token_focal_
 tj = os.path.join(tok, "tokenizer.json")
 if not streaming and os.path.isfile(tj):
     streaming = any(a["content"] == "<silence>" for a in json.load(open(tj)).get("added_tokens", []))
-print(tok, int(streaming))
+rope_interleave = int(bool(getattr(args, "vision_rope_interleave_freqs", False)))
+print(tok, int(streaming), rope_interleave)
 PYEOF
 )
 STREAMING_EXPORT=${STREAMING_EXPORT:-auto}
@@ -282,3 +283,37 @@ if [[ $STREAMING_EXPORT == 1 ]]; then
         echo "[finalize] streaming export check FAILED; $SAVE is not aligned with training" >&2; exit 1; }
     echo "Done. Streaming HuggingFace model: $SAVE"
 fi
+
+# Must run AFTER STREAMING_EXPORT: register_streaming_tokens.py's copy_aux_files
+# copies all non-weight files (including config.json / modeling_*.py) when
+# STREAMING_TOKENIZER is a full HF model directory. Stamp rope_interleave_freqs
+# and refresh repo-owned remote-code files last so streaming exports preserve it.
+if [[ "${TRAIN_ROPE_INTERLEAVE:-0}" == "1" && -f "$SAVE/config.json" ]]; then
+    python - "$SAVE" "$REPO_ROOT/transformers_impl/llavaonevision2" <<'PYEOF' || exit 1
+import json, os, shutil, sys
+save_dir, src_dir = sys.argv[1], sys.argv[2]
+repo_fns = {"configuration_llava_onevision2.py", "modeling_llava_onevision2.py",
+            "configuration_llava_onevision2_moe.py", "modeling_llava_onevision2_moe.py"}
+cfg_p = os.path.join(save_dir, "config.json")
+with open(cfg_p, encoding="utf-8") as f:
+    cfg = json.load(f)
+vc = cfg.get("vision_config") or {}
+vc["rope_interleave_freqs"] = True
+cfg["vision_config"] = vc
+with open(cfg_p, "w", encoding="utf-8") as f:
+    json.dump(cfg, f, indent=2)
+    f.write("\n")
+for k, v in (cfg.get("auto_map") or {}).items():
+    if k.startswith(("AutoConfig", "AutoModel")) and isinstance(v, str):
+        fn = v.split("--")[-1].split(".")[0] + ".py"
+        py_p = os.path.join(save_dir, fn)
+        if fn in repo_fns and os.path.isfile(os.path.join(src_dir, fn)):
+            shutil.copy2(os.path.join(src_dir, fn), py_p)
+        if not os.path.isfile(py_p):
+            raise SystemExit(f"ERROR: missing remote-code file {py_p} for interleaved-RoPE export")
+        with open(py_p, encoding="utf-8") as mf:
+            if "rope_interleave_freqs" not in mf.read():
+                raise SystemExit(f"ERROR: {py_p} lacks rope_interleave_freqs support for interleaved-RoPE export")
+PYEOF
+fi
+

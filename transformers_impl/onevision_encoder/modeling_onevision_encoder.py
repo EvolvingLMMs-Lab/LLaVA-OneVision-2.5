@@ -447,7 +447,10 @@ class OneVisionEncoderModel(OneVisionEncoderPreTrainedModel):
                 device=pixel_values.device,
             )
             freqs_visible = freqs_full[visible_indices]
-        freqs_visible = torch.cat([freqs_visible, freqs_visible], dim=-1)
+        if getattr(self.config, "rope_interleave_freqs", False):
+            freqs_visible = freqs_visible.repeat_interleave(2, dim=-1)
+        else:
+            freqs_visible = torch.cat([freqs_visible, freqs_visible], dim=-1)
 
         hidden_states = self.layernorm_pre(hidden_states)
 

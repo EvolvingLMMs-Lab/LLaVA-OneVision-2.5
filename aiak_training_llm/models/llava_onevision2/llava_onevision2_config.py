@@ -558,6 +558,7 @@ class VisionConfig:
     position_embedding_type: str = "none"
     frame_windows_size: int = 4
     spatial_merge_size: int = 2
+    vision_rope_interleave_freqs: bool = False
 
 
 def get_vision_config(model_family, model_name):

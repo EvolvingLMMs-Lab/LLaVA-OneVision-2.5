@@ -79,6 +79,7 @@ class OneVisionEncoderConfig(PretrainedConfig):
         initializer_range=0.02,
         rope_theta=10000.0,
         rope_temporal_size=64,
+        rope_interleave_freqs=False,
         use_head=True,
         **kwargs,
     ):
@@ -97,4 +98,5 @@ class OneVisionEncoderConfig(PretrainedConfig):
         self.initializer_range = initializer_range
         self.rope_theta = rope_theta
         self.rope_temporal_size = rope_temporal_size  # None=use actual frames, int=fixed size (legacy: 64)
+        self.rope_interleave_freqs = rope_interleave_freqs
         self.use_head = use_head

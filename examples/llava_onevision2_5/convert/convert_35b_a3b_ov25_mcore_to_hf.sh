@@ -81,7 +81,9 @@ SAVE_PATCH=./tmp/patch-hf-moe
 
 # ---- the vision reverse converter needs megatron args; a checkpoint produced by
 #      the forward converter has none, so synthesize them into the rank-0 view ----
-HAS_ARGS=$(python -c "import torch;d=torch.load('$LOAD_REL_NONLANG/mp_rank_00/model_optim_rng.pt',map_location='cpu',weights_only=False);print('args' in d)")
+SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+REPO_ROOT=$(cd "$SCRIPT_DIR/../../.." && pwd)
+read -r HAS_ARGS TRAIN_ROPE_INTERLEAVE < <(python -c 'import sys,torch; d=torch.load(sys.argv[1],map_location="cpu",weights_only=False); print("args" in d, int(bool(getattr(d.get("args"), "vision_rope_interleave_freqs", False))))' "$LOAD_REL_NONLANG/mp_rank_00/model_optim_rng.pt")
 if [ "$HAS_ARGS" != "True" ]; then
     echo "[wrapper] checkpoint has no megatron args -> synthesizing for vision reverse"
     TMP_VIS_ARGS=./tmp/vis-args-mcore-moe
@@ -166,6 +168,7 @@ mkdir -p "$SAVE"
 # ships *_llava_onevision2.py, the released 2.5 checkpoint *_llava_onevision2_5.py
 # plus canvas_timestamp_schema.py. Only the ones the reference has are copied.
 for f in config.json configuration_llava_onevision2.py modeling_llava_onevision2.py \
+         configuration_llava_onevision2_moe.py modeling_llava_onevision2_moe.py \
          processing_llava_onevision2.py video_processing_llava_onevision2.py \
          codec_video_processing_llava_onevision2.py \
          configuration_llava_onevision2_5.py modeling_llava_onevision2_5.py \
@@ -177,6 +180,34 @@ for f in config.json configuration_llava_onevision2.py modeling_llava_onevision2
          chat_template.jinja special_tokens_map.json added_tokens.json; do
     [[ -f "$REFERENCE/$f" ]] && cp "$REFERENCE/$f" "$SAVE/$f"
 done
+if [[ "${TRAIN_ROPE_INTERLEAVE:-0}" == "1" && -f "$SAVE/config.json" ]]; then
+    python - "$SAVE" "$REPO_ROOT/transformers_impl/llavaonevision2" <<'PYEOF' || exit 1
+import json, os, shutil, sys
+save_dir, src_dir = sys.argv[1], sys.argv[2]
+repo_fns = {"configuration_llava_onevision2.py", "modeling_llava_onevision2.py",
+            "configuration_llava_onevision2_moe.py", "modeling_llava_onevision2_moe.py"}
+cfg_p = os.path.join(save_dir, "config.json")
+with open(cfg_p, encoding="utf-8") as f:
+    cfg = json.load(f)
+vc = cfg.get("vision_config") or {}
+vc["rope_interleave_freqs"] = True
+cfg["vision_config"] = vc
+with open(cfg_p, "w", encoding="utf-8") as f:
+    json.dump(cfg, f, indent=2)
+    f.write("\n")
+for k, v in (cfg.get("auto_map") or {}).items():
+    if k.startswith(("AutoConfig", "AutoModel")) and isinstance(v, str):
+        fn = v.split("--")[-1].split(".")[0] + ".py"
+        py_p = os.path.join(save_dir, fn)
+        if fn in repo_fns and os.path.isfile(os.path.join(src_dir, fn)):
+            shutil.copy2(os.path.join(src_dir, fn), py_p)
+        if not os.path.isfile(py_p):
+            raise SystemExit(f"ERROR: missing remote-code file {py_p} for interleaved-RoPE export")
+        with open(py_p, encoding="utf-8") as mf:
+            if "rope_interleave_freqs" not in mf.read():
+                raise SystemExit(f"ERROR: {py_p} lacks rope_interleave_freqs support for interleaved-RoPE export")
+PYEOF
+fi
 
 # config.json's auto_map names the code files the export loads with; without them
 # the directory looks complete but cannot be loaded.

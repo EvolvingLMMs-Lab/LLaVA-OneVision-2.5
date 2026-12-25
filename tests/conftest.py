@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import glob
+import json
 import os
 import shutil
 import subprocess
@@ -73,7 +74,7 @@ def _build_megatron_cli_args(
     pp: int,
 ) -> list[str]:
     model_name = os.environ.get("CONSISTENCY_TEST_MODEL_NAME", "llava-onevision2-4b")
-    return [
+    cli_args = [
         "pytest-megatron-init",
         "--model-name",
         model_name,
@@ -111,6 +112,12 @@ def _build_megatron_cli_args(
         "--distributed-backend",
         "nccl",
     ]
+    cfg_file = Path(hf_model_path) / "config.json"
+    if cfg_file.is_file():
+        raw_cfg = json.loads(cfg_file.read_text(encoding="utf-8"))
+        if (raw_cfg.get("vision_config") or {}).get("rope_interleave_freqs", False):
+            cli_args.append("--vision-rope-interleave-freqs")
+    return cli_args
 
 
 @pytest.fixture(scope="session")

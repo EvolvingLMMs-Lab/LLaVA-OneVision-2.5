@@ -15,7 +15,7 @@ def cosine_similarity(a: np.ndarray, b: np.ndarray) -> float:
 
 
 def align_rotary_debug_tensors(
-    hf_output: torch.Tensor, megatron_output: torch.Tensor
+    hf_output: torch.Tensor, megatron_output: torch.Tensor, interleave_freqs: bool = False
 ) -> tuple[np.ndarray, np.ndarray]:
     hf_tensor = hf_output.float().cpu()
     megatron_tensor = megatron_output.float().cpu()
@@ -25,7 +25,10 @@ def align_rotary_debug_tensors(
 
     if hf_tensor.dim() == 2 and megatron_tensor.dim() == 2:
         if hf_tensor.shape[0] == megatron_tensor.shape[0] and hf_tensor.shape[1] == megatron_tensor.shape[1] * 2:
-            megatron_tensor = torch.cat([megatron_tensor, megatron_tensor], dim=-1)
+            if interleave_freqs:
+                megatron_tensor = megatron_tensor.repeat_interleave(2, dim=-1)
+            else:
+                megatron_tensor = torch.cat([megatron_tensor, megatron_tensor], dim=-1)
 
     return hf_tensor.numpy(), megatron_tensor.numpy()
 
